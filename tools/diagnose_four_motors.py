@@ -52,7 +52,7 @@ def main():
     save()
     client=paramiko.SSHClient();client.load_host_keys(str(ROOT/'tools/known_hosts'))
     try:
-        client.connect(os.environ.get("JETSON_HOST", "jetson.local"),username='jetson',password=os.environ['JETSON_SSH_PASSWORD'],
+        client.connect('192.168.50.73',username='jetson',password=os.environ['JETSON_SSH_PASSWORD'],
                        look_for_keys=False,allow_agent=False,timeout=10)
         report['before']=read_output(reader(),folder,'before');save()
         # Each channel is tested individually, then all four receive a positive signal.

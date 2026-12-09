@@ -1,0 +1,34 @@
+[
+  {
+    "id": "east",
+    "name": "东区工业通道",
+    "watch": "east.json",
+    "confirmations": "east-acks.json",
+    "port": "off",
+    "vision": {
+      "atlas_url": "http://192.168.50.174:9000",
+      "camera_profile": "corridor-east",
+      "evidence_dir": "vision-evidence/east",
+      "timeout_s": 3,
+      "poll_interval_s": 0.2,
+      "job_wait_s": 30,
+      "max_attempts": 3
+    }
+  },
+  {
+    "id": "west",
+    "name": "西区工业通道",
+    "watch": "west.json",
+    "confirmations": "west-acks.json",
+    "port": "off",
+    "vision": {
+      "atlas_url": "http://192.168.50.174:9000",
+      "camera_profile": "corridor-west",
+      "evidence_dir": "vision-evidence/west",
+      "timeout_s": 3,
+      "poll_interval_s": 0.2,
+      "job_wait_s": 30,
+      "max_attempts": 3
+    }
+  }
+]

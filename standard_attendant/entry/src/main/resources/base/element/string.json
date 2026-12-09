@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "app_name", "value": "工业通道值守" },
+    { "name": "module_desc", "value": "标准版值守端" },
+    { "name": "entry_desc", "value": "告警、回执与恢复核对" }
+  ]
+}

@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
 from site_station import SiteStation
-from server import Handler, Server, load_zones
+from server import Handler, Server, load_zones, watch_response
 
 
 class StationTests(unittest.TestCase):
@@ -81,6 +81,36 @@ class StationTests(unittest.TestCase):
             self.assertEqual(resumed.handle_line(b"AW2 ACK 23 6"), b"AW2 OK 23 6\n")
             self.assertTrue(SiteStation(watch, log).decorate(snapshot)["events"][0]["site_confirmed"])
 
+    def test_watch_matches_each_intrusion_to_its_own_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "watch.json"
+            station = SiteStation(path, Path(directory) / "confirmed.json")
+
+            def event(kind, event_id, session=23):
+                state = "occupied" if kind == "intrusion" else "clear"
+                return dict(kind=kind, state=state, session=session, event_id=event_id)
+
+            events = [event("restored", 2, session=24),
+                      event("intrusion", 7), event("restored", 6),
+                      event("intrusion", 5), event("baseline", 4),
+                      event("intrusion", 3)]
+            snapshot = dict(running=True, latest=events[0], latest_at=100, events=events)
+            path.write_text(json.dumps(snapshot), encoding="utf-8")
+
+            result = watch_response("east", "East", station, 101)
+            self.assertEqual(result["monitoring_status"], "live")
+            self.assertEqual([row["recovery_event_id"] for row in result["events"]
+                              if row["kind"] == "intrusion"], [None, 6, None])
+            self.assertEqual(watch_response("east", "East", station, 104)["monitoring_status"], "stale")
+
+            snapshot["running"] = False
+            path.write_text(json.dumps(snapshot), encoding="utf-8")
+            self.assertEqual(watch_response("east", "East", station, 101)["monitoring_status"], "stopped")
+            path.write_text('{"running":true,"events":null}', encoding="utf-8")
+            unavailable = watch_response("east", "East", station, 101)
+            self.assertEqual(unavailable["monitoring_status"], "unavailable")
+            self.assertEqual(unavailable["events"], [])
+
     def test_zone_http_routes_and_receipts_do_not_leak_between_zones(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -108,11 +138,16 @@ class StationTests(unittest.TestCase):
                     with urlopen(base + "/api/zones") as response:
                         names = json.load(response)
                     self.assertEqual(names["default"], "east")
+                    self.assertEqual(names["zones"][0]["monitoring_status"], "live")
                     self.assertEqual([row["pending"] for row in names["zones"]], [False, True])
                     with urlopen(base + "/api/watch") as response:
-                        self.assertTrue(json.load(response)["events"][0]["site_confirmed"])
+                        east_watch = json.load(response)
+                        self.assertEqual(east_watch["zone"], "east")
+                        self.assertTrue(east_watch["events"][0]["site_confirmed"])
                     with urlopen(base + "/api/watch?zone=west") as response:
                         self.assertFalse(json.load(response)["events"][0]["site_confirmed"])
+                    with urlopen(base + "/api/station?zone=west") as response:
+                        self.assertEqual(json.load(response)["zone"], "west")
                     with self.assertRaises(HTTPError) as failure:
                         urlopen(base + "/api/watch?zone=unknown")
                     self.assertEqual(failure.exception.code, 404)

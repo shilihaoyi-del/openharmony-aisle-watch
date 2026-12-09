@@ -10,8 +10,15 @@ const labels = {
   heartbeat: "心跳", baseline: "基线就绪", intrusion: "占道", restored: "通道恢复",
   blind: "缺测确认"
 };
+const unavailableLabels = {
+  unavailable: "暂无监测数据",
+  stopped: "监测已停止",
+  awaiting_report: "等待首份报告",
+  stale: "实时数据已过期"
+};
 const number = new Intl.NumberFormat("zh-CN");
 const distance = (mm) => mm ? (mm / 1000).toFixed(2) + " m" : "缺测";
+const timeLabel = (timestamp) => timestamp ? new Date(timestamp * 1000).toLocaleString("zh-CN") : "—";
 let selected = null;
 let lastEventList = null;
 let zone = new URLSearchParams(window.location.search).get("zone") || "";
@@ -71,30 +78,60 @@ function renderEvents(state) {
     button.setAttribute("aria-pressed", String(Boolean(event && button.dataset.key === keyFor(event))));
   }
   get("evidence").replaceChildren();
-  get("table").hidden = !(event && event.evidence_mm.length);
+  get("table").hidden = !(event && Array.isArray(event.evidence_mm) && event.evidence_mm.length);
   if (!event) {
     update("detail", "选择一条事件，查看基线和当前测距。");
+    renderVision(null);
     return;
   }
-  const span = event.count ? " · 区段 " + event.count + " 格 · 上传 " + event.evidence_mm.length + " 格" : "";
+  const span = event.count ? " · 区段 " + event.count + " 格 · 上传 " + (event.evidence_mm || []).length + " 格" : "";
   const latency = event.capture_age_ms === null ? "" : " · 触发帧到接收 " + event.capture_age_ms + " ms";
   update("detail", labels[event.kind] + " #" + event.event_id + span + latency);
-  event.evidence_mm.forEach(([before, after], index) => {
+  (event.evidence_mm || []).forEach(([before, after], index) => {
     const angle = ((event.first + index + .5) / 72 - .5) * state.width_deg;
     const row = get("evidence").insertRow();
     row.insertCell().textContent = angle.toFixed(1) + "°";
     row.insertCell().textContent = distance(before);
     row.insertCell().textContent = distance(after);
   });
+  renderVision(event);
+}
+
+function renderVision(event) {
+  const vision = event && event.kind === "intrusion" ? event.vision : null;
+  const status = vision && vision.status || "not_triggered";
+  const labels = {not_triggered: "未触发", queued: "排队中", submitted: "已提交", running: "推理中",
+    completed: "已完成", failed: "失败", disabled: "未配置"};
+  update("vision-status", labels[status] || status);
+  get("vision-status").dataset.tone = status === "completed" ? "live" : status === "failed" ? "error" : "";
+  update("vision-job", vision && vision.job_id || "—");
+  const result = vision && vision.result;
+  update("vision-captured", result && result.captured_at ? timeLabel(result.captured_at) : "—");
+  update("vision-detections", result && Array.isArray(result.detections) ? String(result.detections.length) : "—");
+  const summary = !vision || status === "not_triggered" ?
+    "仅真实 intrusion 事件触发，心跳、基线、恢复和历史回放不会创建任务。" :
+    status === "completed" ? (result.conclusion || "Atlas 已返回视觉结论") +
+      (result.source ? " · 来源 " + result.source : "") :
+    status === "failed" ? "Atlas 复核失败：" + (vision.last_error || "请查看任务日志") :
+    status === "disabled" ? "未配置 Atlas 地址，雷达与现场确认流程仍可用。" :
+    "视觉复核中，原雷达事件和 ESP32 回执继续可用。";
+  update("vision-summary", summary);
+  const image = get("vision-image");
+  if (result && vision.image_url) {
+    image.src = vision.image_url + "?job=" + encodeURIComponent(vision.job_id);
+    image.hidden = false;
+  } else {
+    image.removeAttribute("src");
+    image.hidden = true;
+  }
 }
 
 function render(data, failed = false) {
   const latest = data && data.latest;
-  const recent = Boolean(latest && Date.now() / 1000 - data.latest_at < 3.5);
-  const live = Boolean(data && data.running && recent && !failed);
+  const live = Boolean(latest && data.monitoring_status === "live" && !failed);
   const state = live ? latest.state : "";
-  const status = failed ? "界面连接中断" :
-    !data || !data.running ? "监测未启动" : recent ? labels[state] : "等待新报告";
+  const status = failed ? "界面连接中断" : live ? labels[state] :
+    unavailableLabels[data && data.monitoring_status] || "暂无监测数据";
   update("state", status);
   get("state").dataset.state = state;
   update("link", live ? "SLE 在线" : "无实时报告");

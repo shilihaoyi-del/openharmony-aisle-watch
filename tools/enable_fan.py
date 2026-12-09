@@ -10,7 +10,7 @@ client = paramiko.SSHClient()
 client.load_host_keys(str(Path(__file__).resolve().parent/'known_hosts'))
 password = os.environ.get('JETSON_SSH_PASSWORD') or getpass.getpass('SSH password: ')
 try:
-    client.connect(os.environ.get("JETSON_HOST", "jetson.local"), username='jetson', password=password,
+    client.connect('192.168.50.73', username='jetson', password=password,
                    look_for_keys=False, allow_agent=False, timeout=10)
     # Keep firmware/kernel interfaces unchanged except for the fan duty setting.
     command = "sudo -S -p '' sh -c 'set -e; test -f /sys/devices/pwm-fan/target_pwm; "

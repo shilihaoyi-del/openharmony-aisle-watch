@@ -13,9 +13,10 @@ import time
 def fresh_state(watch, now):
     if not isinstance(watch, dict) or not watch.get("running"):
         return None
-    latest = watch.get("latest") or {}
+    latest = watch.get("latest")
     updated = watch.get("latest_at")
-    if not isinstance(updated, (int, float)) or not 0 <= now - updated < 3.5:
+    if (not isinstance(latest, dict) or not latest or
+            not isinstance(updated, (int, float)) or not 0 <= now - updated < 3.5):
         return None
     return latest
 
@@ -33,11 +34,33 @@ def active_event(watch, latest):
     return None
 
 
+def _event_for(watch, key, kind=None):
+    if not isinstance(watch, dict):
+        return None
+    session, event_id = key
+    for event in watch.get("events", ()):
+        if (event.get("session"), event.get("event_id")) == (session, event_id):
+            if kind is None or event.get("kind") == kind:
+                return event
+    return None
+
+
+def _valid_measurement(event):
+    evidence = event.get("evidence_mm") if isinstance(event, dict) else None
+    if not isinstance(evidence, list) or not evidence:
+        return False
+    return all(isinstance(pair, (list, tuple)) and len(pair) == 2 and
+               all(isinstance(value, (int, float)) and value > 0 for value in pair) and
+               pair[0] > pair[1]
+               for pair in evidence)
+
+
 class SiteStation:
-    def __init__(self, watch_path, confirmations_path, port="auto"):
+    def __init__(self, watch_path, confirmations_path, port="auto", signoffs_path=None):
         self.watch_path = watch_path
         self.path = confirmations_path
         self.port = port
+        self.signoffs_path = signoffs_path or self.path.with_name(self.path.name + ".signoffs.sqlite3")
         self.lock = Lock()
         self.stop = Event()
         self.last_seen = None
@@ -57,6 +80,92 @@ class SiteStation:
             with closing(self.open_offers()) as db:
                 self.reliable_confirmations.update(db.execute(
                     "SELECT session, event FROM offers WHERE confirmed = 1"))
+        self._ensure_signoffs()
+
+    def _ensure_signoffs(self):
+        self.signoffs_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(str(self.signoffs_path))) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS handover_signoffs (
+                zone TEXT NOT NULL, session INTEGER NOT NULL, event INTEGER NOT NULL,
+                signed_at REAL NOT NULL, record TEXT NOT NULL,
+                PRIMARY KEY (zone, session, event))""")
+            db.commit()
+
+    def _signoff_record(self, zone, key):
+        with closing(sqlite3.connect(str(self.signoffs_path))) as db:
+            row = db.execute(
+                "SELECT signed_at, record FROM handover_signoffs WHERE zone = ? AND session = ? AND event = ?",
+                (zone, key[0], key[1])).fetchone()
+        if not row:
+            return None
+        try:
+            record = json.loads(row[1])
+        except (TypeError, ValueError):
+            return None
+        record.setdefault("signed_at", row[0])
+        return record
+
+    def signoff_status(self, watch, zone, key, now=None):
+        """Return evidence readiness and the durable handover signature for one alert."""
+        now = time.time() if now is None else now
+        watch = self.decorate(watch, now)
+        intrusion = _event_for(watch, key, "intrusion")
+        missing = []
+        recovery = None
+        if intrusion is None:
+            missing.append("alert")
+        else:
+            if not _valid_measurement(intrusion):
+                missing.append("measurement")
+            if not intrusion.get("site_confirmed"):
+                missing.append("confirmation")
+            recovery_id = intrusion.get("recovery_event_id")
+            if recovery_id is not None:
+                recovery = _event_for(watch, (intrusion.get("session"), recovery_id), "restored")
+            if not recovery or recovery.get("state") != "clear":
+                missing.append("recovery")
+        record = self._signoff_record(zone, key)
+        return dict(zone=zone, session=key[0], event_id=key[1], eligible=not missing,
+                    missing=missing, signed=record is not None, record=record)
+
+    def submit_signoff(self, watch, zone, key, now=None):
+        """Persist a complete handover signature, or return the original duplicate."""
+        status = self.signoff_status(watch, zone, key, now)
+        if status["signed"]:
+            return status["record"]
+        if not status["eligible"]:
+            raise ValueError("missing evidence: " + ",".join(status["missing"]))
+        intrusion = _event_for(watch, key, "intrusion")
+        recovery = _event_for(watch, (intrusion.get("session"), intrusion.get("recovery_event_id")), "restored")
+        with self.lock:
+            last_ack = self.last_ack
+        if not isinstance(last_ack, dict) or (last_ack.get("session"), last_ack.get("event_id")) != key:
+            last_ack = None
+        with self.lock:
+            existing = self._signoff_record(zone, key)
+            if existing is not None:
+                return existing
+            signed_at = time.time() if now is None else now
+            record = {
+                "zone": zone,
+                "session": key[0],
+                "event_id": key[1],
+                "signed_at": signed_at,
+                "alert": {field: intrusion.get(field) for field in
+                           ("kind", "state", "event_id", "session", "first", "count", "arrived_at", "capture_ms")},
+                "measurement": {"evidence_mm": intrusion.get("evidence_mm")},
+                "confirmation": {"site_confirmed": True,
+                                  "stored_confirmation": key in self.confirmations or key in self.reliable_confirmations,
+                                  "last_ack": last_ack},
+                "recovery": {field: recovery.get(field) for field in
+                             ("kind", "state", "event_id", "session", "arrived_at", "capture_ms")},
+            }
+            with closing(sqlite3.connect(str(self.signoffs_path))) as db:
+                db.execute("""INSERT OR IGNORE INTO handover_signoffs
+                    (zone, session, event, signed_at, record) VALUES (?, ?, ?, ?, ?)""",
+                           (zone, key[0], key[1], signed_at, json.dumps(record, ensure_ascii=False)))
+                db.commit()
+        return self._signoff_record(zone, key) or record
 
     def open_offers(self):
         db = sqlite3.connect(str(self.offers_path))
@@ -72,9 +181,14 @@ class SiteStation:
 
     def read_watch(self):
         try:
-            return json.loads(self.watch_path.read_text(encoding="utf-8"))
+            watch = json.loads(self.watch_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+        if isinstance(watch, dict):
+            events = watch.get("events", [])
+            if isinstance(events, list) and all(isinstance(event, dict) for event in events):
+                return watch
+        return None
 
     def confirm(self, key):
         watch = self.read_watch()
@@ -117,10 +231,10 @@ class SiteStation:
                 self.reliable_confirmations.add(key)
             return accepted
 
-    def decorate(self, watch):
+    def decorate(self, watch, now=None):
         if not isinstance(watch, dict):
             return watch
-        target = active_event(watch, fresh_state(watch, time.time()))
+        target = active_event(watch, fresh_state(watch, time.time() if now is None else now))
         with self.lock:
             confirmed = {
                 (event.get("session"), event.get("event_id"))

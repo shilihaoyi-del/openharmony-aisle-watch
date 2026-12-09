@@ -17,7 +17,7 @@ if known_hosts.exists():
     client.load_host_keys(str(known_hosts))
 client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 try:
-    client.connect(os.environ.get("JETSON_HOST", "jetson.local"), username="jetson",
+    client.connect("192.168.50.73", username="jetson",
                    password=os.environ.get("JETSON_SSH_PASSWORD") or getpass.getpass("SSH password: "),
                    timeout=10, auth_timeout=10, look_for_keys=False, allow_agent=False)
     client.save_host_keys(str(known_hosts))

@@ -16,7 +16,7 @@ root=Path(__file__).resolve().parents[1]
 output=root/'artifacts'/'simulation';output.mkdir(parents=True,exist_ok=True)
 client=paramiko.SSHClient();client.load_host_keys(str(root/'tools'/'known_hosts'))
 try:
-    client.connect(os.environ.get("JETSON_HOST", "jetson.local"),username='jetson',
+    client.connect('192.168.50.73',username='jetson',
                    password=os.environ.get('JETSON_SSH_PASSWORD') or getpass.getpass('SSH password: '),
                    look_for_keys=False,allow_agent=False,timeout=10)
     with client.open_sftp() as sftp:

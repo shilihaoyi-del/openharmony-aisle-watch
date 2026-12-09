@@ -182,6 +182,10 @@ canvas.dragging { cursor: grabbing; }
 .watch-card table { border-collapse: collapse; width: 100%; font-size: clamp(13px, 1.15vw, 19px); }
 .watch-card th { position: sticky; top: 0; background: var(--panel); }
 .watch-card td, .watch-card th { text-align: left; border-bottom: 1px solid var(--line); padding: 7px 10px; }
+.watch-vision-card { grid-column: 1 / -1; }
+.watch-vision-stats { margin-top: 10px; }
+.watch-vision-image { display: block; width: min(100%, 720px); max-height: 420px; object-fit: contain; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: #111d23; }
+.watch-vision-image[hidden] { display: none; }
 .station-card { grid-column: 1 / -1; }
 .watch-zones { grid-column: 1 / -1; }
 .watch-zones label { margin-right: 12px; }

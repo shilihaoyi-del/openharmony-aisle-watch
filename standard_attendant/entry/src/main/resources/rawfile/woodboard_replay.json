@@ -1,0 +1,166 @@
+{
+  "zone": {
+    "id": "default",
+    "name": "固定机位通道"
+  },
+  "watch": {
+    "zone": "default",
+    "monitoring_status": "replay",
+    "latest": {
+      "scans": 120,
+      "valid_baseline": 47,
+      "roi_count": 48,
+      "observed": 47,
+      "session": 469414747,
+      "count": 4,
+      "kind": "restored",
+      "seq": 46,
+      "uptime_ms": 2213690,
+      "capture_age_ms": 169,
+      "event_id": 3,
+      "capture_ms": 469460648,
+      "roi_first": 12,
+      "state": "clear",
+      "arrived_at": 1795765790.545527,
+      "test": false,
+      "fresh": true,
+      "evidence_mm": [
+        [
+          2652,
+          2652
+        ],
+        [
+          2680,
+          2688
+        ],
+        [
+          2728,
+          2732
+        ],
+        [
+          2764,
+          2760
+        ]
+      ],
+      "first": 51
+    },
+    "events": [
+      {
+        "scans": 120,
+        "valid_baseline": 47,
+        "roi_count": 48,
+        "observed": 47,
+        "session": 469414747,
+        "count": 4,
+        "kind": "restored",
+        "seq": 46,
+        "uptime_ms": 2213690,
+        "capture_age_ms": 169,
+        "event_id": 3,
+        "capture_ms": 469460648,
+        "roi_first": 12,
+        "state": "clear",
+        "arrived_at": 1795765790.545527,
+        "test": false,
+        "fresh": true,
+        "evidence_mm": [
+          [
+            2652,
+            2652
+          ],
+          [
+            2680,
+            2688
+          ],
+          [
+            2728,
+            2732
+          ],
+          [
+            2764,
+            2760
+          ]
+        ],
+        "first": 51
+      },
+      {
+        "scans": 89,
+        "valid_baseline": 47,
+        "roi_count": 48,
+        "observed": 47,
+        "session": 469414747,
+        "count": 3,
+        "kind": "intrusion",
+        "seq": 37,
+        "uptime_ms": 2204710,
+        "capture_age_ms": 169,
+        "event_id": 2,
+        "capture_ms": 469451678,
+        "roi_first": 12,
+        "state": "occupied",
+        "arrived_at": 1795765781.575116,
+        "test": false,
+        "fresh": true,
+        "evidence_mm": [
+          [
+            2460,
+            1668
+          ],
+          [
+            2472,
+            1634
+          ],
+          [
+            2488,
+            1644
+          ]
+        ],
+        "first": 42,
+        "site_confirmed": true,
+        "site_pending": false,
+        "recovery_event_id": 3,
+        "handover_eligible": true,
+        "handover_missing": [],
+        "handover_signed": false,
+        "handover_signoff": null,
+        "vision": {
+          "status": "not_triggered",
+          "job_id": null,
+          "result": null
+        }
+      },
+      {
+        "scans": 7,
+        "valid_baseline": 47,
+        "roi_count": 48,
+        "observed": 47,
+        "session": 469414747,
+        "count": 0,
+        "kind": "baseline",
+        "seq": 13,
+        "uptime_ms": 2180770,
+        "capture_age_ms": 182,
+        "event_id": 1,
+        "capture_ms": 469427720,
+        "roi_first": 12,
+        "state": "clear",
+        "arrived_at": 1795765757.630132,
+        "test": false,
+        "fresh": true,
+        "evidence_mm": [],
+        "first": 0
+      }
+    ]
+  },
+  "station": {
+    "zone": "default",
+    "online": true,
+    "received": 4129,
+    "last_ack": {
+      "session": 469414747,
+      "event_id": 2,
+      "accepted": true,
+      "protocol": "AW1"
+    }
+  }
+}

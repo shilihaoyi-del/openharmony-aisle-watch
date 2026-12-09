@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "standard_attendant",
+  "version": "1.0.0",
+  "description": "OpenHarmony standard edition attendant terminal for aisle events",
+  "main": "index.ets",
+  "license": "BSD-3-Clause"
+}

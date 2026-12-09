@@ -4,9 +4,9 @@ set -eo pipefail
 directory=$(cd -- "$(dirname -- "$0")" && pwd)
 session=${1:?supply a new session directory for the map and bag}
 port=${ROS_PORT:-11321}
-receiver=${WS63_RECEIVER_PORT:-/dev/serial/by-path/platform-70090000.xusb-usb-0:2.3:1.0-port0}
+receiver=${WS63_RECEIVER_PORT:-/dev/serial/by-path/platform-70090000.xusb-usb-0:2.4:1.0-port0}
 if [[ -z ${WS63_RECEIVER_PORT:-} && ! -e $receiver ]]; then
-  receiver=/dev/serial/by-path/platform-70090000.xusb-usb-0:2.2.3:1.0-port0
+  receiver=/dev/serial/by-path/platform-70090000.xusb-usb-0:2.4:1.0-port0
 fi
 front_center=${WS63_FRONT_CENTER:-175}
 front_width=${WS63_FRONT_WIDTH:-110}
@@ -62,13 +62,16 @@ if [[ ${WS63_CHANGE_WATCH:-0} == 1 ]]; then
     range_args=(--detect-range "$WS63_WATCH_DETECT_RANGE")
   fi
   python -u "$directory/change_gateway.py" --receive-port "$receiver" \
-    --output "$directory/dashboard/watch.json" --ready-file "$session/watch-ready" \
+    --output "${WS63_WATCH_OUTPUT:-$directory/dashboard/watch.json}" --ready-file "$session/watch-ready" \
     --center "$front_center" --width "$front_width" --near "$near_range" --far "$far_range" \
     --roi-first "${WS63_WATCH_ROI_FIRST:-12}" --roi-count "${WS63_WATCH_ROI_COUNT:-48}" \
     "${range_args[@]}" \
     >"$session/gateway.log" 2>&1 &
   gateway=$!
   pids+=("$gateway")
+  roslaunch nano_slam mapping.launch start_driver:=true start_mapper:=false >"$session/mapping.log" 2>&1 &
+  pids+=("$!")
+  pipeline_started=true
   for ((i=0; i<40; ++i)); do
     if [[ -e "$session/stop" ]]; then exit 0; fi
     if [[ -s "$session/watch-ready" ]] || ! kill -0 "$gateway" 2>/dev/null; then break; fi
@@ -79,11 +82,10 @@ if [[ ${WS63_CHANGE_WATCH:-0} == 1 ]]; then
     exit 1
   fi
 
-  rosbag record -O "$session/scans.bag" /scan /ws63/change /ws63/change_events >"$session/bag.log" 2>&1 &
-  pids+=("$!")
-  roslaunch nano_slam mapping.launch start_driver:=true start_mapper:=false >"$session/mapping.log" 2>&1 &
-  pids+=("$!")
-  pipeline_started=true
+  if [[ ${WS63_RECORD_BAG:-1} == 1 ]]; then
+    rosbag record -O "$session/scans.bag" /scan /ws63/change /ws63/change_events >"$session/bag.log" 2>&1 &
+    pids+=("$!")
+  fi
 else
   mapping_frame=laser
   map_input=/scan_sle

@@ -1,4 +1,7 @@
 tools/known_hosts
 __pycache__/
 artifacts/
-/tmp/
+.chart-data-*/
+tmp/
+*.pyc
+*.sqlite3

@@ -9,7 +9,7 @@ client = paramiko.SSHClient()
 client.load_host_keys('tools/known_hosts')
 password = os.environ.get('JETSON_SSH_PASSWORD') or getpass.getpass('SSH password: ')
 try:
-    client.connect(os.environ.get("JETSON_HOST", "jetson.local"), username='jetson', password=password,
+    client.connect('192.168.50.73', username='jetson', password=password,
                    look_for_keys=False, allow_agent=False, timeout=10)
     command = ('sudo -S -p "" env DEBIAN_FRONTEND=noninteractive apt-get install -y '
                '--no-install-recommends --no-upgrade ros-melodic-move-base ros-melodic-amcl '

@@ -13,7 +13,7 @@ password=os.environ.get('JETSON_SSH_PASSWORD') or getpass.getpass('SSH password:
 client=paramiko.SSHClient();client.load_host_keys(str(root/'tools/known_hosts'))
 stage='/home/jetson/.cache/jetson-fan-install-'+uuid.uuid4().hex
 try:
-    client.connect(os.environ.get("JETSON_HOST", "jetson.local"),username='jetson',password=password,timeout=10,
+    client.connect('192.168.50.73',username='jetson',password=password,timeout=10,
                    look_for_keys=False,allow_agent=False)
     with client.open_sftp() as sftp:
         sftp.mkdir(stage,mode=0o700)

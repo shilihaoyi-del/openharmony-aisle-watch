@@ -130,3 +130,45 @@ python3 bench_watch.py simulate --output synthetic-matrix.json
 ```
 
 运行 `python3 dashboard/server.py --zones-config dashboard/zones.json`，打开看板的通道监测页并切换区域。各通道的快照、确认文件和持久化回执库彼此独立。多通道验收时，让两个通道在同一时间段产生告警，确认其中一条，切换区域核对另一条仍待确认。
+
+开源鸿蒙标准版值守端读取同一套接口。默认服务只监听 `127.0.0.1`。从本目录在受信局域网启动单通道服务时，执行 `python3 dashboard/server.py --host 0.0.0.0 --port 8787`。单通道使用 `dashboard/watch.json`，区域 ID 为 `default`。多通道按上例创建配置后再加 `--zones-config`。如果桌面看板服务已占用 8787，应先结束原看板服务，再启动局域网服务。
+
+标准版终端访问 `/api/zones`、`/api/watch?zone=<区域>` 和 `/api/station?zone=<区域>`，以 `(zone, session, event_id)` 核对原告警。网关用 `monitoring_status` 标注实时性，原告警的 `site_confirmed` 反映已经保存的现场确认，`recovery_event_id` 指向同会话中与该告警关联的清障记录。
+
+交班签收使用 `GET /api/signoff?zone=<区域>&key=<会话号>:<事件号>` 查询，使用 `POST /api/signoff` 提交。网关只有在原告警有有效 `evidence_mm`、`site_confirmed=true` 且匹配同会话恢复事件时才接受提交；签收记录写入每区域独立的 `<确认文件>.signoffs.sqlite3`，重复提交返回原记录，服务重启后仍可查询。
+
+### Atlas 视觉复核
+
+`timeout_s` 是单次 HTTP 请求超时，`job_wait_s` 是正常排队/运行任务的总等待时间，`poll_interval_s` 是查询间隔，`max_attempts` 是网络或协议错误的有限重试次数；均可按区域配置。
+
+Jetson 只对服务启动后新收到的真实 `intrusion` 创建一次视觉任务；心跳、基线、恢复、历史快照和 `test=true` 事件不会触发。任务 ID 固定为 `atlas-<zone>-<session>-<event_id>`，先写入 `vision.sqlite3`，再由后台线程提交 Atlas，避免阻塞雷达、星闪和 ESP32-S3 接收。服务重启会恢复 `queued/submitted/running` 任务，已完成任务保留本地关键帧。
+
+单通道可直接配置：
+
+```bash
+python3 dashboard/server.py --host 0.0.0.0 --port 8787 \
+  --atlas-url http://<ATLAS_IP>:<PORT> \
+  --vision-db dashboard/vision.sqlite3 \
+  --vision-evidence-dir dashboard/vision-evidence
+```
+
+多通道可复制 `dashboard/zones-atlas.example.json`，为每个区域填写 Atlas 地址、摄像头配置标识和证据目录，再运行：
+
+```bash
+python3 dashboard/server.py --host 0.0.0.0 --port 8787 \
+  --zones-config dashboard/zones-atlas.example.json
+```
+
+契约接口：
+
+* Jetson → Atlas：`POST /api/vision/jobs`，字段为 `job_id`、`zone`、`session`、`event_id`、`alert_received_at`、`camera_profile`、`first`、`count` 和 `measurement_summary`。
+* Jetson → Atlas：`GET /api/vision/jobs/{job_id}`，状态为 `queued`、`running`、`completed` 或 `failed`；完成结果必须带 `captured_at`、`conclusion`、`keyframe_url`、`image_width`、`image_height` 和 `detections`。
+* 值守端查询：`GET /api/vision?zone=<区域>&key=<会话号>:<事件号>`；原事件的 `/api/watch` 也含 `vision` 字段。
+* 关键帧：Jetson 仅在核对任务身份、同源地址、图片类型和大小后落盘，并以 `/api/vision/keyframes/<job_id>.jpg` 提供看板访问。
+
+本地模拟服务：
+
+```bash
+python3 ws63_node/tests/atlas_mock.py --port 9000
+python3 ws63_node/tests/vision_integration_smoke.py
+```
