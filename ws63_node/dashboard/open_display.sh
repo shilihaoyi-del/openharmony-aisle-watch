@@ -3,7 +3,8 @@ set -euo pipefail
 
 directory=$(cd -- "$(dirname -- "$0")" && pwd)
 url=http://127.0.0.1:8787
-page="$url/"
+page="$url/?view=combined"
+if [[ ${1:-} == slam ]]; then page="$url/"; fi
 if [[ ${1:-} == watch ]]; then page="$url/watch"; fi
 
 (

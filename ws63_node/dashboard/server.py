@@ -5,11 +5,12 @@ import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import re
 from socketserver import ThreadingMixIn
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from site_station import SiteStation
+from site_station import SiteStation, fresh_state
 
 
 ROOT = Path(__file__).resolve().parent
@@ -45,9 +46,40 @@ class Server(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
 
+def load_zones(path):
+    """Resolve each monitoring source and its confirmation store independently."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not data:
+        raise ValueError("zones config must be a non-empty array")
+    zones, port_names, files = {}, set(), set()
+    for row in data:
+        if not isinstance(row, dict):
+            raise ValueError("each zone must be an object")
+        zone, name, watch, confirmations = (row.get(key) for key in ("id", "name", "watch", "confirmations"))
+        port = row.get("port", "off")
+        if not all(isinstance(value, str) and value.strip() for value in (zone, name, watch, confirmations, port)):
+            raise ValueError("zone id, name, watch, confirmations and port must be non-empty strings")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", zone) or zone in zones:
+            raise ValueError("invalid or duplicate zone id: " + zone)
+        watch, confirmations = [(path.parent / value).resolve() for value in (watch, confirmations)]
+        offers = confirmations.with_name(confirmations.name + ".offers.sqlite3")
+        zone_files = {watch, confirmations, offers}
+        if len(zone_files) != 3 or files & zone_files:
+            raise ValueError("zone paths must be distinct: " + zone)
+        if port != "off":
+            port_key = str(Path(port).resolve()) if port != "auto" else port
+            if port_key in port_names or (len(data) > 1 and port == "auto"):
+                raise ValueError("use distinct explicit serial ports for multiple zones")
+            port_names.add(port_key)
+        files.update(zone_files)
+        zones[zone] = (name, SiteStation(watch, confirmations, port))
+    return zones
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        route = urlsplit(self.path).path
+        request = urlsplit(self.path)
+        route = request.path
         if route in STATIC:
             filename, content_type = STATIC[route]
             return self.reply(200, content_type, (ROOT / filename).read_bytes())
@@ -57,15 +89,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, "application/json", json.dumps(data).encode("utf-8"))
         if route in ("/api/live", "/api/recorded"):
             live = route == "/api/live"
-            data = snapshot(ROOT / ("live.json" if live else "recording.json"), live=live)
+            data = None
+            if not live and parse_qs(request.query).get("profile") == ["coverage"]:
+                data = snapshot(ROOT / "coverage_recording.json")
+            if data is None:
+                data = snapshot(ROOT / ("live.json" if live else "recording.json"), live=live)
             return self.reply(200, "application/json", data or b"null")
-        if route == "/api/watch":
-            station = self.server.site_station
-            watch = station.decorate(station.read_watch())
-            return self.reply(200, "application/json", json.dumps(watch).encode("utf-8"))
-        if route == "/api/station":
-            reception = self.server.site_station.reception()
-            return self.reply(200, "application/json", json.dumps(reception).encode("utf-8"))
+        if route == "/api/zones":
+            rows = []
+            for zone, (name, station) in self.server.zones.items():
+                watch = station.decorate(station.read_watch())
+                latest = fresh_state(watch, time.time())
+                pending = bool(watch and any(event.get("site_pending") for event in watch.get("events", ())))
+                rows.append(dict(id=zone, name=name, state=latest.get("state") if latest else None,
+                                 pending=pending))
+            data = dict(default=self.server.default_zone, zones=rows)
+            return self.reply(200, "application/json", json.dumps(data).encode("utf-8"))
+        if route in ("/api/watch", "/api/station"):
+            zones = parse_qs(request.query, keep_blank_values=True).get("zone", [self.server.default_zone])
+            if len(zones) != 1 or zones[0] not in self.server.zones:
+                return self.reply(404, "application/json", b'{"error":"unknown zone"}')
+            _, station = self.server.zones[zones[0]]
+            data = station.decorate(station.read_watch()) if route == "/api/watch" else station.reception()
+            return self.reply(200, "application/json", json.dumps(data).encode("utf-8"))
         return self.reply(404, "text/plain", b"Not found")
 
     def reply(self, status, content_type, data):
@@ -87,17 +133,25 @@ def main():
     parser.add_argument("--station-port", default="auto", help="ESP32 serial port, auto, or off")
     parser.add_argument("--station-watch", type=Path, default=ROOT / "watch.json", help="watch snapshot path")
     parser.add_argument("--station-log", type=Path, default=ROOT / "site_confirmations.json", help="confirmation store path")
+    parser.add_argument("--zones-config", type=Path, help="JSON file specifying monitoring zones")
     args = parser.parse_args()
+    try:
+        zones = (load_zones(args.zones_config) if args.zones_config else
+                 {"default": ("监测通道", SiteStation(args.station_watch, args.station_log, args.station_port))})
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     with Server(("127.0.0.1", args.port), Handler) as server:
-        station = SiteStation(args.station_watch, args.station_log, args.station_port)
-        server.site_station = station
-        if args.station_port != "off":
-            station.start()
+        server.zones = zones
+        server.default_zone = next(iter(zones))
+        for _, station in zones.values():
+            if station.port != "off":
+                station.start()
         print("SLAM display at http://127.0.0.1:%d" % args.port, flush=True)
         try:
             server.serve_forever()
         finally:
-            station.stop.set()
+            for _, station in zones.values():
+                station.stop.set()
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
 """Bind confirmations from the ESP32 USB station to WS63 intrusion reports."""
 
 from collections import deque
+from contextlib import closing
 import json
 import os
+import sqlite3
 import tempfile
 from threading import Event, Lock, Thread
 import time
@@ -43,11 +45,30 @@ class SiteStation:
         self.received = 0
         self.frames = deque(maxlen=5)
         self.last_ack = None
+        self.offers_path = self.path.with_name(self.path.name + ".offers.sqlite3")
+        self.last_offer = None
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
             self.confirmations = [tuple(item) for item in stored if len(item) == 2]
         except (OSError, ValueError, TypeError):
             self.confirmations = []
+        self.reliable_confirmations = set()
+        if self.offers_path.exists():
+            with closing(self.open_offers()) as db:
+                self.reliable_confirmations.update(db.execute(
+                    "SELECT session, event FROM offers WHERE confirmed = 1"))
+
+    def open_offers(self):
+        db = sqlite3.connect(str(self.offers_path))
+        try:
+            db.execute("""CREATE TABLE IF NOT EXISTS offers (
+                session INTEGER NOT NULL, event INTEGER NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session, event))""")
+            db.commit()
+            return db
+        except Exception:
+            db.close()
+            raise
 
     def read_watch(self):
         try:
@@ -81,12 +102,32 @@ class SiteStation:
                     os.unlink(temp)
         return True
 
+    def confirm_offered(self, key):
+        """Accept delayed acknowledgements solely for offers previously issued by this station."""
+        with self.lock:
+            if key in self.reliable_confirmations:
+                return True
+            if not self.offers_path.exists():
+                return False
+            with closing(self.open_offers()) as db, db:
+                accepted = db.execute(
+                    "UPDATE offers SET confirmed = 1 WHERE session = ? AND event = ?", key
+                ).rowcount == 1
+            if accepted:
+                self.reliable_confirmations.add(key)
+            return accepted
+
     def decorate(self, watch):
         if not isinstance(watch, dict):
             return watch
         target = active_event(watch, fresh_state(watch, time.time()))
         with self.lock:
-            confirmed = set(self.confirmations)
+            confirmed = {
+                (event.get("session"), event.get("event_id"))
+                for event in watch.get("events", ())
+                if (event.get("session"), event.get("event_id")) in self.reliable_confirmations
+                or (event.get("session"), event.get("event_id")) in self.confirmations
+            }
             online = self.last_seen is not None and time.monotonic() - self.last_seen < 2.0
         watch["site_station_online"] = online
         for event in watch.get("events", ()):
@@ -96,16 +137,21 @@ class SiteStation:
                 event["site_pending"] = key == target and key not in confirmed
         return watch
 
-    def state_frame(self):
+    def state_frame(self, reliable=False):
         watch = self.read_watch()
         latest = fresh_state(watch, time.time())
         target = active_event(watch, latest)
+        protocol = "AW2" if reliable else "AW1"
         if target is None:
-            return (b"AW1 STATE 0 0 idle\n" if latest and latest.get("state") == "clear"
-                    else b"AW1 STATE 0 0 offline\n")
+            mode = "idle" if latest and latest.get("state") == "clear" else "offline"
+            return ("%s STATE 0 0 %s\n" % (protocol, mode)).encode("ascii")
         with self.lock:
-            mode = "confirmed" if target in self.confirmations else "pending"
-        return ("AW1 STATE %d %d %s\n" % (target[0], target[1], mode)).encode("ascii")
+            confirmed = target in self.reliable_confirmations or target in self.confirmations
+            if reliable and not confirmed and target != self.last_offer:
+                with closing(self.open_offers()) as db, db:
+                    db.execute("INSERT OR IGNORE INTO offers (session, event) VALUES (?, ?)", target)
+                self.last_offer = target
+        return ("%s STATE %d %d %s\n" % (protocol, *target, "confirmed" if confirmed else "pending")).encode("ascii")
 
     def reception(self):
         with self.lock:
@@ -116,18 +162,27 @@ class SiteStation:
     def handle_line(self, line):
         line = line.rstrip(b"\r")
         acknowledgement = None
-        if line != b"AW1 READY":
+        receipt = None
+        if line not in (b"AW1 READY", b"AW2 READY"):
             words = line.split()
-            if len(words) != 4 or words[:2] != [b"AW1", b"ACK"] or not all(word.isdigit() for word in words[2:]):
+            if (len(words) != 4 or words[0] not in (b"AW1", b"AW2") or words[1] != b"ACK"
+                    or not all(word.isdigit() and len(word) <= 10 for word in words[2:])):
                 return
             session, event_id = map(int, words[2:])
-            acknowledgement = dict(session=session, event_id=event_id, accepted=self.confirm((session, event_id)))
+            if not all(0 < value <= 0xffffffff for value in (session, event_id)):
+                return
+            reliable = words[0] == b"AW2"
+            accepted = (self.confirm_offered if reliable else self.confirm)((session, event_id))
+            acknowledgement = dict(session=session, event_id=event_id, accepted=accepted)
+            if reliable and accepted:
+                receipt = ("AW2 OK %d %d\n" % (session, event_id)).encode("ascii")
         with self.lock:
             self.last_seen = time.monotonic()
             self.received += 1
             self.frames.append(dict(number=self.received, line=line.decode("ascii")))
             if acknowledgement is not None:
                 self.last_ack = acknowledgement
+        return receipt
 
     def start(self):
         worker = Thread(target=self.run, name="site-confirmation", daemon=True)
@@ -154,7 +209,7 @@ class SiteStation:
                         with self.lock:
                             self.connected_port = port_name
                         self.exchange(serial_port)
-                except (OSError, ValueError) as error:
+                except (OSError, ValueError, sqlite3.Error) as error:
                     print("Site station USB: %s" % error, flush=True)
                 finally:
                     with self.lock:
@@ -165,10 +220,11 @@ class SiteStation:
     def exchange(self, port):
         buffer = b""
         next_status = 0
+        reliable = False
         while not self.stop.is_set():
             now = time.monotonic()
             if now >= next_status:
-                port.write(self.state_frame())
+                port.write(self.state_frame(reliable))
                 next_status = now + .35
             buffer += port.read(port.in_waiting or 1)
             lines = buffer.split(b"\n")
@@ -177,4 +233,9 @@ class SiteStation:
                 buffer = b""
             for line in lines:
                 if len(line) <= 96:
-                    self.handle_line(line)
+                    if line.rstrip(b"\r") == b"AW2 READY" and not reliable:
+                        reliable = True
+                        next_status = 0
+                    receipt = self.handle_line(line)
+                    if receipt is not None:
+                        port.write(receipt)

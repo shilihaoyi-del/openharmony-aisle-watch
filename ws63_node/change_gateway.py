@@ -118,14 +118,14 @@ def run(args):
     rospy.init_node("ws63_change_probe", anonymous=True)
     if rospy.get_param("/use_sim_time", False):
         raise ValueError("watch needs a fixed sensor with real capture timestamps")
-    session = int(time.time() * 1000) & 0xffffffff
+    session = struct.unpack("<I", os.urandom(4))[0] or 1
     stream = WatchStream(session, args.detect_range)
     sent = [0]
     next_scan = [0.0]
     closing = threading.Event()
     send_lock = threading.Lock()
-    event_topic = rospy.Publisher("/ws63/change_events", String, queue_size=8)
-    state_topic = rospy.Publisher("/ws63/change", String, queue_size=1, latch=True)
+    event_topic = rospy.Publisher(args.topic_prefix + "/change_events", String, queue_size=8)
+    state_topic = rospy.Publisher(args.topic_prefix + "/change", String, queue_size=1, latch=True)
     error = None
     try:
         write_snapshot(args.output, stream.snapshot(args.width, True, "sender", 0))
@@ -155,7 +155,7 @@ def run(args):
                     except (ValueError, OverflowError, IOError, OSError, struct.error) as exc:
                         rospy.logwarn_throttle(4, "WS63 monitor scan: %s" % exc)
 
-            subscription = rospy.Subscriber("/scan", LaserScan, scan, queue_size=1)
+            subscription = rospy.Subscriber(args.scan_topic, LaserScan, scan, queue_size=1)
             decoder = Decoder()
             ready = False
             next_snapshot = 0.0
@@ -202,6 +202,8 @@ def main():
     parser.add_argument("--receive-port", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--ready-file", required=True)
+    parser.add_argument("--scan-topic", default="/scan", help="ROS input for this zone's real laser")
+    parser.add_argument("--topic-prefix", default="/ws63", help="ROS namespace for this zone's event and state output")
     parser.add_argument("--center", type=float, default=175)
     parser.add_argument("--width", type=float, default=110)
     parser.add_argument("--near", type=float, default=.4)
@@ -210,10 +212,13 @@ def main():
     parser.add_argument("--roi-first", type=int, default=12)
     parser.add_argument("--roi-count", type=int, default=48)
     args = parser.parse_args()
+    args.topic_prefix = args.topic_prefix.rstrip("/")
     if (not -180 <= args.center <= 180 or not 0 < args.width < 360 or not 0 < args.near < args.far <= 65.535 or
             (args.detect_range is not None and not args.near < args.detect_range <= args.far) or
             not 3 <= args.roi_count <= MAX_BINS or not 0 <= args.roi_first <= MAX_BINS - args.roi_count or
-            os.path.realpath(args.port) == os.path.realpath(args.receive_port)):
+            os.path.realpath(args.port) == os.path.realpath(args.receive_port) or
+            not args.topic_prefix.startswith("/") or not args.scan_topic.startswith("/") or
+            os.path.realpath(args.output) == os.path.realpath(args.ready_file)):
         parser.error("invalid sector, range, monitoring zone or serial ports")
     try:
         run(args)

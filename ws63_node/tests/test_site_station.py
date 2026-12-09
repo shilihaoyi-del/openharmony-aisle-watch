@@ -2,11 +2,15 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from threading import Thread
 import time
 import unittest
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
 from site_station import SiteStation
+from server import Handler, Server, load_zones
 
 
 class StationTests(unittest.TestCase):
@@ -57,3 +61,61 @@ class StationTests(unittest.TestCase):
             self.assertFalse(log.exists())
             self.assertEqual(station.state_frame(), b"AW1 STATE 0 0 offline\n")
             self.assertFalse(station.decorate(station.read_watch())["events"][0]["site_pending"])
+
+    def test_delayed_receipt_survives_gateway_restart_and_start_of_new_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            watch = Path(directory) / "watch.json"
+            log = Path(directory) / "confirmed.json"
+            event = dict(kind="intrusion", session=23, event_id=6)
+            snapshot = dict(running=True, latest=dict(session=23, state="occupied"),
+                            latest_at=time.time(), events=[event])
+            watch.write_text(json.dumps(snapshot), encoding="utf-8")
+            station = SiteStation(watch, log)
+            self.assertEqual(station.state_frame(reliable=True), b"AW2 STATE 23 6 pending\n")
+            snapshot["latest"]["session"] = 24
+            snapshot["latest_at"] -= 10
+            watch.write_text(json.dumps(snapshot), encoding="utf-8")
+            resumed = SiteStation(watch, log)
+            self.assertIsNone(resumed.handle_line(b"AW2 ACK 23 7"))
+            self.assertEqual(resumed.handle_line(b"AW2 ACK 23 6"), b"AW2 OK 23 6\n")
+            self.assertEqual(resumed.handle_line(b"AW2 ACK 23 6"), b"AW2 OK 23 6\n")
+            self.assertTrue(SiteStation(watch, log).decorate(snapshot)["events"][0]["site_confirmed"])
+
+    def test_zone_http_routes_and_receipts_do_not_leak_between_zones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "zones.json"
+            config.write_text(json.dumps([
+                dict(id=key, name=key.capitalize(), watch=key + ".json", confirmations=key + "-acks.json")
+                for key in ("east", "west")]), encoding="utf-8")
+            event = dict(kind="intrusion", session=9, event_id=4)
+            for zone in ("east", "west"):
+                state = dict(running=True, latest=dict(session=9, state="occupied"),
+                             latest_at=time.time(), events=[event], zone_label=zone)
+                (root / (zone + ".json")).write_text(json.dumps(state), encoding="utf-8")
+            with Server(("127.0.0.1", 0), Handler) as server:
+                server.zones = load_zones(config)
+                server.default_zone = "east"
+                _, east = server.zones["east"]
+                _, west = server.zones["west"]
+                east.state_frame(reliable=True)
+                self.assertIsNone(west.handle_line(b"AW2 ACK 9 4"))
+                self.assertEqual(east.handle_line(b"AW2 ACK 9 4"), b"AW2 OK 9 4\n")
+                worker = Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                base = "http://127.0.0.1:%d" % server.server_port
+                try:
+                    with urlopen(base + "/api/zones") as response:
+                        names = json.load(response)
+                    self.assertEqual(names["default"], "east")
+                    self.assertEqual([row["pending"] for row in names["zones"]], [False, True])
+                    with urlopen(base + "/api/watch") as response:
+                        self.assertTrue(json.load(response)["events"][0]["site_confirmed"])
+                    with urlopen(base + "/api/watch?zone=west") as response:
+                        self.assertFalse(json.load(response)["events"][0]["site_confirmed"])
+                    with self.assertRaises(HTTPError) as failure:
+                        urlopen(base + "/api/watch?zone=unknown")
+                    self.assertEqual(failure.exception.code, 404)
+                finally:
+                    server.shutdown()
+                    worker.join()

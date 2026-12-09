@@ -13,9 +13,13 @@
       <span class="radar-icon" aria-hidden="true"></span>
       <div><h1>工业通道变更监测</h1><p>OpenHarmony LiteOS Mini · 星闪 SLE · Jetson Nano</p></div>
     </div>
-    <a class="view-link" href="/">SLAM 地图</a>
+    <a class="view-link" href="/?view=combined">综合测试</a>
   </header>
   <main class="watch-layout">
+    <section class="watch-card watch-zones" id="watch-zones" hidden>
+      <label for="watch-zone">监测区域</label>
+      <select id="watch-zone"></select>
+    </section>
     <section class="watch-card station-card" aria-labelledby="watch-station-title">
       <div class="watch-overview">
         <h2 id="watch-station-title">ESP32 串口接收</h2>
@@ -62,7 +66,7 @@
       <p class="watch-note" id="watch-empty">等待第一条变化记录</p>
       <ol id="watch-events"></ol>
     </section>
-    <section class="watch-card" aria-labelledby="watch-evidence-title">
+    <section class="watch-card watch-evidence-card" aria-labelledby="watch-evidence-title">
       <h2 id="watch-evidence-title">测距证据</h2>
       <p class="watch-note" id="watch-detail">选择一条事件，查看基线和当前测距。</p>
       <div class="watch-table-wrap" id="watch-table" hidden>

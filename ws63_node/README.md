@@ -93,3 +93,40 @@ bash ~/ws63_node/run_sle_slam.sh "$HOME/ws63_node/maps/demo_$(date +%Y%m%d_%H%M%
 ```
 
 界面的「拟合墙线」使用同一帧连续回波提取短直线，遇到缺测或相邻点间距超过 24 cm 时分段。紫色线段显示在占据栅格上方，只供观察。 [ROS 激光线段提取项目](https://github.com/kam3k/laser_line_extraction)
+## 通道监测验收
+
+先固定机位并完成基线，用独立记录标注每个试次。记录实际通道净宽、障碍物高度和人员行为。短时通行和停留占道要分别标注，改变通道或机位后重新建基线。测量点和终点应遵循同一口径。
+
+在 Jetson 上，保留 `run_sle_slam.sh` 产生的 `gateway.log`。另开终端，在实际动作开始及结束时分别按回车：
+
+```sh
+python3 bench_watch.py mark trials.jsonl width-1.2m-box-0.45m --occupied
+python3 bench_watch.py mark trials.jsonl width-1.2m-short-pass
+python3 bench_watch.py score trials.jsonl /path/to/session/gateway.log --output report.json
+python3 bench_watch.py simulate --output synthetic-matrix.json
+```
+
+`score` 按标注窗口统计有告警的负样本比例、漏检的正样本比例、重复告警数、缺测试次，以及从标注起点到网关首次收到告警的延迟。P95 用最近秩法计算，只包含成功检测的试次。窗口外告警单列。若标签和网关不在同一时钟上，延迟无效。人工回车计时包含操作者误差，精测可用同步视频或外部触发制作同格式的时间标签。`simulate` 在生产 WS63 判定逻辑上回放合成扫描，计时以合成首帧为起点。合成报告不能作为雷达、星闪或现场实测指标。
+
+### 现场确认补传
+
+新版 ESP32-S3 使用 ESP-IDF 5.5 构建。终端会将新版看板下发的待确认事件和按键回执保存到 NVS。赤色表示待确认，黄色表示有回执尚待网关确认，蓝色表示当前事件已确认，紫色表示存储异常或队列已满。队列容量为 16 条，单次确认与原会话号、事件号绑定。连接恢复后自动重试，收到看板持久化成功的回执后才移除本地记录。已有 AW1 终端仍可实时确认。
+
+断线验收时保持 ESP32-S3 供电。先等告警显示待确认，再中断终端与看板的数据交互，按下 BOOT。恢复连接后核对原告警显示已确认，并验证同一回执重复到达只对应一条确认。还可在待传期间重启终端和看板，检查记录是否仍能补传。
+
+### 将多个通道接入同一看板
+
+每个通道需有自己的扫描输入、感知及接收串口、监测快照和就绪文件。使用 `change_gateway.py` 的 `--scan-topic`、`--topic-prefix`、`--port`、`--receive-port`、`--output` 和 `--ready-file` 分别指定这些资源，例如东区可用 `/east/scan` 和 `/ws63/east`。单通道默认参数可继续使用。
+
+同时运行多个无线通道时，给每对 WS63 设置独立的发现名称。分别执行 `bash build.sh <SDK> fusion east` 和 `bash build.sh <SDK> receiver east`，每次构建后立即另存固件。西区用另一个标识（例如 `west`）。同一区域的感知端和接收端必须用同一个标识。接收板只选择与自身设置匹配的发现名称。
+
+创建 `dashboard/zones.json`，其中路径相对配置文件；串口请填写该区域已核实的稳定设备路径。没有现场终端的区域设为 `off`。
+
+```json
+[
+  {"id":"east","name":"东区","watch":"east.json","confirmations":"east-acks.json","port":"off"},
+  {"id":"west","name":"西区","watch":"west.json","confirmations":"west-acks.json","port":"off"}
+]
+```
+
+运行 `python3 dashboard/server.py --zones-config dashboard/zones.json`，打开看板的通道监测页并切换区域。各通道的快照、确认文件和持久化回执库彼此独立。多通道验收时，让两个通道在同一时间段产生告警，确认其中一条，切换区域核对另一条仍待确认。

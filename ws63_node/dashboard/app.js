@@ -5,6 +5,17 @@ const canvas = element("map");
 const context = canvas.getContext("2d");
 const view = {scale: 1, x: 0, y: 0, fitted: false};
 const requestedView = new URLSearchParams(window.location.search);
+const combinedView = requestedView.get("view") === "combined";
+if (combinedView) {
+  document.documentElement.dataset.display = "combined";
+  document.title = "综合测试 · Jetson Nano";
+  document.querySelector(".identity h1").textContent = "工业通道巡检";
+  element("display-view").href = "/";
+  element("display-view").textContent = "SLAM 传输详情";
+  const monitor = element("monitor-frame");
+  monitor.src = "/watch?embed=1";
+  monitor.hidden = false;
+}
 let mode = requestedView.get("source") === "live" ? "live" : "recorded";
 let traceSelection = null;
 let traceOptions = "";
@@ -321,8 +332,10 @@ function renderLink(next, error) {
 function render(next, error) {
   const hadMap = Boolean(state && state.map);
   state = next;
-  renderLink(next, error);
-  renderLogs(next && next.link);
+  if (!combinedView) {
+    renderLink(next, error);
+    renderLogs(next && next.link);
+  }
   const m = state && state.map;
   const isLive = mode === "live";
   const set = (id, value) => { element(id).textContent = value; };
@@ -370,7 +383,8 @@ function render(next, error) {
 async function refresh() {
   const request = ++requestId;
   try {
-    const response = await fetch("/api/" + mode, {cache: "no-store"});
+    const profile = combinedView && mode === "recorded" ? "?profile=coverage" : "";
+    const response = await fetch("/api/" + mode + profile, {cache: "no-store"});
     if (!response.ok) throw new Error("request failed");
     const next = await response.json();
     if (request === requestId && !(state && next && state.written_at === next.written_at)) render(next, false);

@@ -13,7 +13,7 @@
       <div><h1>星闪 SLAM</h1><p>工业通道巡检感知节点 · Jetson Nano</p></div>
     </div>
     <div class="bar-controls">
-      <a class="view-link" href="/watch">通道监测</a>
+      <a class="view-link" id="display-view" href="/?view=combined">综合测试</a>
       <div class="modes" aria-label="数据来源">
         <button id="recorded" type="button" aria-pressed="true">实测记录</button>
         <button id="live" type="button" aria-pressed="false">实时</button>
@@ -54,6 +54,7 @@
         <div><dt>已观测面积</dt><dd id="known-area">—</dd></div><div><dt>坐标 X / Y</dt><dd id="pose">—</dd></div>
       </dl>
     </section>
+    <iframe class="monitor-frame" id="monitor-frame" title="通道监测与 ESP32 串口数据" hidden></iframe>
     <section class="transmission" aria-labelledby="link-title">
       <header class="transmission-head">
         <div><h2 id="link-title">星闪传输</h2><p id="link-note">采集、无线回传与 ROS 发布</p></div>

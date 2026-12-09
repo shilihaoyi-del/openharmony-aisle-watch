@@ -1,5 +1,8 @@
 "use strict";
 
+const embedded = new URLSearchParams(window.location.search).get("embed") === "1";
+if (embedded) document.documentElement.dataset.display = "embedded";
+
 const get = (name) => document.getElementById("watch-" + name);
 const update = (name, value) => { get(name).textContent = value; };
 const labels = {
@@ -11,6 +14,32 @@ const number = new Intl.NumberFormat("zh-CN");
 const distance = (mm) => mm ? (mm / 1000).toFixed(2) + " m" : "缺测";
 let selected = null;
 let lastEventList = null;
+let zone = new URLSearchParams(window.location.search).get("zone") || "";
+let zoneSignature = "";
+
+get("zone").onchange = (event) => {
+  zone = event.target.value;
+  selected = lastEventList = null;
+  render(null);
+  renderStation(null);
+};
+
+function renderZones(data) {
+  if (!data.zones.some((item) => item.id === zone)) zone = data.default;
+  get("zones").hidden = data.zones.length <= 1;
+  const signature = JSON.stringify(data.zones);
+  if (signature !== zoneSignature) {
+    zoneSignature = signature;
+    get("zone").replaceChildren(...data.zones.map((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      const status = labels[item.state] || "暂无实时报告";
+      option.textContent = item.name + " · " + status + (item.pending ? " · 待确认" : "");
+      return option;
+    }));
+  }
+  get("zone").value = zone;
+}
 
 function renderEvents(state) {
   const events = state ? state.events : [];
@@ -84,7 +113,7 @@ function render(data, failed = false) {
     clear: "未检测到持续的近距变化。",
     unknown: "能够观测的基线不足，等待重新确认。"
   })[state] : data && data.error ? data.error :
-    data && data.running ? waiting : "静态监测适用于固定机架。");
+    data && data.running ? waiting : embedded ? "显示上次监测记录。" : "静态监测适用于固定机架。");
   update("baseline", latest ? latest.valid_baseline + " / " + latest.roi_count : "—");
   update("observed", latest && latest.fresh ? latest.observed + " / " + latest.valid_baseline : "—");
   update("scans", latest ? number.format(latest.scans) : "—");
@@ -101,22 +130,31 @@ async function refresh() {
     if (!response.ok) throw new Error("request failed");
     return response.json();
   };
-  const [watch, station] = await Promise.allSettled([load("/api/watch"), load("/api/station")]);
-  render(watch.value, watch.status === "rejected");
-  renderStation(station.value);
+  try {
+    renderZones(await load("/api/zones"));
+  } catch {
+    // Keep the last available region and retry on the next refresh.
+  }
+  const requested = zone;
+  const query = requested ? "?zone=" + encodeURIComponent(requested) : "";
+  const [watch, station] = await Promise.allSettled([load("/api/watch" + query), load("/api/station" + query)]);
+  if (requested === zone) {
+    render(watch.value, watch.status === "rejected");
+    renderStation(station.value);
+  }
   setTimeout(refresh, 750);
 }
 
 function renderStation(station) {
   update("usb-status", !station ? "页面接收中断" : station.online ? "正在接收" : "终端离线");
   get("usb-status").dataset.tone = station && station.online ? "live" : "";
-  if (!station) return;
-  update("usb-port", station.port || "—");
-  update("usb-total", number.format(station.received));
-  const ack = station.last_ack;
+  update("usb-port", station && station.port || "—");
+  update("usb-total", station ? number.format(station.received) : "—");
+  const ack = station && station.last_ack;
   update("usb-ack", ack ? "事件 #" + ack.event_id + (ack.accepted ? " · 已确认" : " · 未匹配") : "等待确认报文");
-  get("usb-empty").hidden = station.frames.length > 0;
-  const entries = station.frames.map((frame) => {
+  const frames = station ? station.frames : [];
+  get("usb-empty").hidden = frames.length > 0;
+  const entries = frames.map((frame) => {
     const row = document.createElement("li");
     const sequence = document.createElement("span");
     const message = document.createElement("code");

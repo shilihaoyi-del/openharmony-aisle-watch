@@ -11,6 +11,9 @@ static_library("ws63_contact_node") {
   }
   if (ws63_variant != "contact") {
     defines = [ "CONFIG_UART_SUPPORT_RX", "CONFIG_UART_SUPPORT_TX" ]
+    if (ws63_sle_zone != "") {
+      defines += [ "FUSION_SLE_NAME=\"WS63-$ws63_sle_zone\"" ]
+    }
   }
   include_dirs = [
     "//base/iothardware/peripheral/interfaces/inner_api",

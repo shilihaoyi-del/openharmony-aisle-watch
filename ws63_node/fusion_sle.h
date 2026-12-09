@@ -3,7 +3,9 @@
 
 #include "sle_ssap_stru.h"
 
+#ifndef FUSION_SLE_NAME
 #define FUSION_SLE_NAME "WS63-FUSION"
+#endif
 #define FUSION_SLE_MTU 247
 #define SLE_AD_LOCAL_NAME 0x0b
 
