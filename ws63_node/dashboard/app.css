@@ -53,6 +53,7 @@ canvas.dragging { cursor: grabbing; }
 .map-tools button { height: 28px; min-width: 29px; padding: 0 7px; background: transparent; border: 0; border-radius: 4px; cursor: pointer; font-size: 17px; }
 .map-tools button:hover { background: #284039; }
 .map-tools button:last-child { font-size: 11px; margin-left: 3px; }
+#fit, #rotate-left, #rotate-right, #rotate-reset { font-size: 11px; margin-left: 3px; }
 .scale { position: absolute; bottom: 16px; left: 17px; display: grid; gap: 3px; color: #c0cfcc; font: 10px "DejaVu Sans Mono", monospace; pointer-events: none; }
 .scale[hidden] { display: none; }
 .scale span { height: 5px; border: 1px solid #a1b6b4; border-top: 0; }
@@ -64,7 +65,7 @@ canvas.dragging { cursor: grabbing; }
 .legend i { width: 9px; height: 9px; border-radius: 2px; }
 .wall { background: #d6e8d6; }
 .free { background: #34585c; }
-.unknown { background: #111b22; border: 1px solid #42565a; }
+.unknown { background: #4a555f; border: 1px solid #6a7a86; }
 .layers label { cursor: pointer; }
 .layers input { accent-color: var(--mint); margin: 0; }
 .layers i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }
@@ -91,6 +92,7 @@ canvas.dragging { cursor: grabbing; }
 .map-tools { top: .55rem; right: .55rem; padding: .18rem; gap: .16rem; }
 .map-tools button { font-size: 1rem; height: 1.65rem; min-width: 1.65rem; padding: 0 .33rem; }
 .map-tools button:last-child { font-size: .68rem; }
+#fit, #rotate-left, #rotate-right, #rotate-reset { font-size: .68rem; }
 .scale, .canvas-label, .legend, .layers { font-size: .72rem; }
 .map-footer { padding: .42rem .7rem; gap: .3rem .7rem; }
 .map-readouts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid var(--line); }
@@ -184,6 +186,9 @@ canvas.dragging { cursor: grabbing; }
 .watch-card td, .watch-card th { text-align: left; border-bottom: 1px solid var(--line); padding: 7px 10px; }
 .watch-vision-card { grid-column: 1 / -1; }
 .watch-vision-stats { margin-top: 10px; }
+.watch-vision-assoc { color: var(--mint); font-weight: 600; margin: 6px 0 4px; }
+.watch-vision-link { display: inline-block; margin-top: 10px; padding: .34rem .6rem; border: 1px solid var(--line); border-radius: .32rem; color: var(--text); background: #111d23; text-decoration: none; font-size: .78rem; }
+.watch-vision-link:hover { background: #24483d; color: var(--mint); }
 .watch-vision-image { display: block; width: min(100%, 720px); max-height: 420px; object-fit: contain; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: #111d23; }
 .watch-vision-image[hidden] { display: none; }
 .station-card { grid-column: 1 / -1; }

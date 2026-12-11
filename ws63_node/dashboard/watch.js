@@ -19,7 +19,7 @@ const unavailableLabels = {
 const number = new Intl.NumberFormat("zh-CN");
 const distance = (mm) => mm ? (mm / 1000).toFixed(2) + " m" : "缺测";
 const timeLabel = (timestamp) => timestamp ? new Date(timestamp * 1000).toLocaleString("zh-CN") : "—";
-let selected = null;
+let selected = (new URLSearchParams(window.location.search).get("key") || "").replace(":", "/") || null;
 let lastEventList = null;
 let zone = new URLSearchParams(window.location.search).get("zone") || "";
 let zoneSignature = "";
@@ -81,7 +81,7 @@ function renderEvents(state) {
   get("table").hidden = !(event && Array.isArray(event.evidence_mm) && event.evidence_mm.length);
   if (!event) {
     update("detail", "选择一条事件，查看基线和当前测距。");
-    renderVision(null);
+    renderVision(null, events);
     return;
   }
   const span = event.count ? " · 区段 " + event.count + " 格 · 上传 " + (event.evidence_mm || []).length + " 格" : "";
@@ -94,11 +94,42 @@ function renderEvents(state) {
     row.insertCell().textContent = distance(before);
     row.insertCell().textContent = distance(after);
   });
-  renderVision(event);
+  renderVision(event, events);
 }
 
-function renderVision(event) {
-  const vision = event && event.kind === "intrusion" ? event.vision : null;
+function renderVision(event, events) {
+  let vision = null;
+  let assocLabel = "";
+  let assocLink = "";
+  if (event) {
+    if (event.kind === "intrusion") {
+      vision = event.vision;
+    } else if (event.kind === "restored") {
+      // 同区域、同会话中，intrusion.recovery_event_id 指向本 restored 事件
+      const intrusion = (events || []).find((entry) => entry.kind === "intrusion" &&
+        entry.session === event.session && entry.recovery_event_id === event.event_id);
+      if (intrusion) {
+        vision = intrusion.vision;
+        assocLabel = "关联占道 #" + intrusion.event_id + " 的现场视觉证据";
+        assocLink = "/watch?zone=" + encodeURIComponent(zone) + "&key=" + intrusion.session + ":" + intrusion.event_id;
+      }
+    }
+  }
+  const assoc = get("vision-assoc");
+  if (assocLabel) {
+    assoc.textContent = assocLabel;
+    assoc.hidden = false;
+  } else {
+    assoc.hidden = true;
+  }
+  const link = get("vision-link");
+  if (assocLink) {
+    link.href = assocLink;
+    link.hidden = false;
+  } else {
+    link.removeAttribute("href");
+    link.hidden = true;
+  }
   const status = vision && vision.status || "not_triggered";
   const labels = {not_triggered: "未触发", queued: "排队中", submitted: "已提交", running: "推理中",
     completed: "已完成", failed: "失败", disabled: "未配置"};
@@ -108,13 +139,21 @@ function renderVision(event) {
   const result = vision && vision.result;
   update("vision-captured", result && result.captured_at ? timeLabel(result.captured_at) : "—");
   update("vision-detections", result && Array.isArray(result.detections) ? String(result.detections.length) : "—");
-  const summary = !vision || status === "not_triggered" ?
-    "仅真实 intrusion 事件触发，心跳、基线、恢复和历史回放不会创建任务。" :
-    status === "completed" ? (result.conclusion || "Atlas 已返回视觉结论") +
-      (result.source ? " · 来源 " + result.source : "") :
-    status === "failed" ? "Atlas 复核失败：" + (vision.last_error || "请查看任务日志") :
-    status === "disabled" ? "未配置 Atlas 地址，雷达与现场确认流程仍可用。" :
-    "视觉复核中，原雷达事件和 ESP32 回执继续可用。";
+  let summary;
+  if (event && event.kind === "restored" && !vision) {
+    summary = "当前记录中未找到关联占道事件。";
+  } else if (!vision || status === "not_triggered") {
+    summary = "仅真实 intrusion 事件触发，心跳、基线、恢复和历史回放不会创建任务。";
+  } else if (status === "completed") {
+    summary = (result.conclusion || "Atlas 已返回视觉结论") +
+      (result.source ? " · 来源 " + result.source : "");
+  } else if (status === "failed") {
+    summary = "Atlas 复核失败：" + (vision.last_error || "请查看任务日志");
+  } else if (status === "disabled") {
+    summary = "未配置 Atlas 地址，雷达与现场确认流程仍可用。";
+  } else {
+    summary = "视觉复核中，原雷达事件和 ESP32 回执继续可用。";
+  }
   update("vision-summary", summary);
   const image = get("vision-image");
   if (result && vision.image_url) {

@@ -118,4 +118,17 @@ WS63_CHANGE_WATCH=1 WS63_WATCH_DETECT_RANGE=3.0 bash ~/ws63_node/run_sle_slam.sh
 
 在 SLAM 全屏界面选择「通道监测」查看状态、链路流量和事件前后距离。终端用 Ctrl+C 结束，或创建 `$session/stop`；`$session/scans.bag` 保存输入扫描和监测 ROS 话题，`$session/gateway.log` 保存事件 JSON。原 SLAM 启动入口认得相同两块固件，继续使用 `run_sle_slam.sh` 的默认模式即可。
 
+### 实时地图看板
+
+在 Jetson 上先启动监测并确认 ROS 的 `/scan` 正在更新，再从仓库根目录运行：
+
+```bash
+map_run="$HOME/slam_ws/logs/live-map/$(date +%Y%m%d_%H%M%S)"
+bash ws63_node/run_live_map.sh "$map_run"
+```
+
+建图支路从现有 `/scan` 读取扫描。过滤节点默认保留以 175° 为中心的 150° 扇区，向 `/scan_slam_front` 发布，供 Hector SLAM 与地图导出器使用。监测原有的扫描输入保持可用。可用 `ROS_PORT`（默认 11321）、`SLAM_WORKSPACE_SETUP`、`SLAM_FRONT_CENTER` 和 `SLAM_FRONT_WIDTH` 适配部署。
+
+看板首页默认读取实时地图，可切换历史地图及旋转显示。通道看板中，恢复事件可链接到同会话原占道事件的视觉证据。用 `bash ws63_node/stop_live_map.sh "$map_run"` 停止本次启动的建图支路。
+
 用 `python3 ws63_node/tests/test_change_watch.py` 在具备 C 编译器的开发机上验证固件算法与 Jetson 解析器。这个回放用合成输入验证协议与判断流程。

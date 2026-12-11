@@ -389,7 +389,8 @@ class VisionManager:
         sent_at = time.time()
         self.store.update(job_id, status="submitted", sent_at=sent_at, last_error=None)
         response = client.submit(payload)
-        self.store.update(job_id, status=response.get("status", "submitted"))
+        if response.get("status") in ("queued", "running", "submitted"):
+            self.store.update(job_id, status=response["status"])
         latest = response
         deadline = time.monotonic() + float(config.get("job_wait_s", 30.0))
         while latest.get("status") in ("queued", "running", "submitted") and not self.stop.is_set():

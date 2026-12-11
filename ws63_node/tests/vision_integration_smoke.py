@@ -64,7 +64,7 @@ def main():
                                      "poll_interval_s": .05}
         manager = VisionManager({"east": station, "west": west_station},
                                 {"east": station.vision_config, "west": west_station.vision_config}, root / "vision.sqlite3",
-                                poll_interval=.05)
+                                poll_interval=.05, max_attempts=1)
         # Startup history is seeded and must not be submitted.
         manager.start()
         time.sleep(.2)

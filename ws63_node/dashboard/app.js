@@ -3,8 +3,20 @@
 const element = id => document.getElementById(id);
 const canvas = element("map");
 const context = canvas.getContext("2d");
-const view = {scale: 1, x: 0, y: 0, fitted: false};
 const requestedView = new URLSearchParams(window.location.search);
+const SECTOR_CENTER_DEG = 175;
+const DEFAULT_ANGLE = (SECTOR_CENTER_DEG - 90) * Math.PI / 180;
+const view = {scale: 1, x: 0, y: 0, fitted: false, angle: DEFAULT_ANGLE};
+try {
+  const saved = localStorage.getItem("mapRotation");
+  if (saved && Number.isFinite(Number(saved))) view.angle = Number(saved);
+} catch (e) {}
+{
+  const requestedRot = requestedView.get("rot");
+  if (requestedRot && Number.isFinite(Number(requestedRot))) {
+    view.angle = (Number(requestedRot) % 360) * Math.PI / 180;
+  }
+}
 const combinedView = requestedView.get("view") === "combined";
 if (combinedView) {
   document.documentElement.dataset.display = "combined";
@@ -16,7 +28,7 @@ if (combinedView) {
   monitor.src = "/watch?embed=1";
   monitor.hidden = false;
 }
-let mode = requestedView.get("source") === "live" ? "live" : "recorded";
+let mode = requestedView.get("source") === "recorded" ? "recorded" : "live";
 let traceSelection = null;
 let traceOptions = "";
 let routeFrame = null;
@@ -24,6 +36,7 @@ let routePlayback = null;
 let packetSignature = "";
 const logEvents = new Map();
 let state = null;
+let statusMeta = null;
 let mapImage = null;
 let imageId = null;
 let drag = null;
@@ -37,9 +50,15 @@ function fit() {
   const map = state.map;
   const meters = map.resolution;
   const margin = Math.min(box.width, box.height) * 0.10;
-  view.scale = Math.min((box.width - margin) / (map.width * meters), (box.height - margin) / (map.height * meters));
-  view.x = box.width / 2 - map.width * meters * view.scale / 2;
-  view.y = box.height / 2 + map.height * meters * view.scale / 2;
+  const w = map.width * meters;
+  const h = map.height * meters;
+  const a = ((view.angle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+  const rotatedW = w * cos + h * sin;
+  const rotatedH = w * sin + h * cos;
+  view.scale = Math.min((box.width - margin) / rotatedW, (box.height - margin) / rotatedH);
+  view.x = box.width / 2 - w * view.scale / 2;
+  view.y = box.height / 2 + h * view.scale / 2;
   view.fitted = true;
   draw();
 }
@@ -60,6 +79,10 @@ function draw() {
   }
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.clearRect(0, 0, box.width, box.height);
+  const cx = box.width / 2, cy = box.height / 2;
+  context.translate(cx, cy);
+  context.rotate(view.angle);
+  context.translate(-cx, -cy);
   element("scale").hidden = !(mapImage && state && state.map);
   if (element("scale").hidden) return;
   const m = state.map;
@@ -122,8 +145,18 @@ function draw() {
   element("scale").lastElementChild.textContent = Number(bar.toPrecision(3)) + " m";
 }
 
+function unrotate(dx, dy) {
+  const cos = Math.cos(view.angle), sin = Math.sin(view.angle);
+  return [dx * cos + dy * sin, -dx * sin + dy * cos];
+}
+
 function zoom(factor, x, y) {
   if (!mapImage) return;
+  const box = size();
+  const cx = box.width / 2, cy = box.height / 2;
+  const [dx, dy] = unrotate(x - cx, y - cy);
+  x = cx + dx;
+  y = cy + dy;
   const ratio = Math.min(800, Math.max(4, view.scale * factor)) / view.scale;
   view.x = x - (x - view.x) * ratio;
   view.y = y - (y - view.y) * ratio;
@@ -338,15 +371,39 @@ function render(next, error) {
   }
   const m = state && state.map;
   const isLive = mode === "live";
+  const meta = statusMeta && statusMeta[mode + "_meta"];
   const set = (id, value) => { element(id).textContent = value; };
+
+  let statusText;
+  if (m) {
+    statusText = isLive ? "实时接收" : "历史实测";
+  } else if (error) {
+    statusText = "服务不可用";
+  } else if (isLive) {
+    statusText = !meta || !meta.exists ? "建图未启动" : (!meta.has_map ? "等待首张地图" : "数据停止更新");
+  } else {
+    statusText = "暂无历史记录";
+  }
   element("state").dataset.tone = m ? mode : "idle";
-  element("state").lastElementChild.textContent = m ? (isLive ? "实时接收" : "历史实测") : (error ? "服务不可用" : "等待数据");
+  element("state").lastElementChild.textContent = statusText;
+
+  let emptyText;
+  if (error) {
+    emptyText = "暂时无法连接本机数据服务";
+  } else if (isLive) {
+    emptyText = !meta || !meta.exists ? "实时建图未启动，启动 mapper 后这里会显示地图。"
+      : !meta.has_map ? "正在等待首张实时地图。"
+      : "地图数据已停止更新 · 最后更新 " + timeLabel(meta.written_at * 1000);
+  } else {
+    emptyText = meta && meta.exists && meta.has_map ? "此实测记录没有可显示的地图。" : "暂无历史实测地图。";
+  }
   element("empty").hidden = Boolean(m);
-  set("empty", error ? "暂时无法连接本机数据服务" : isLive ? "建图启动后会显示实时地图" : "正在生成实测地图");
+  set("empty", emptyText);
+
   set("raw-count", m ? state.raw_count.toLocaleString() + " 帧" : "—");
-  const scanTopic = m && state.scan_topic || "/scan_sle";
+  const scanTopic = m && state.scan_topic || "/scan_slam_front";
   set("scan-input", scanTopic);
-  set("sle-count", m ? state.sle_count.toLocaleString() + " 帧" : "—");
+  set("map-stamp", m && state.map_stamp ? timeLabel(state.map_stamp * 1000) : "—");
   set("scan-hz", m && state.scan_hz ? state.scan_hz.toFixed(2) + " Hz" : "—");
   set("resolution", m ? (m.resolution * 100).toFixed(0) + " cm / 格" : "—");
   set("known-area", m ? (m.known * m.resolution * m.resolution).toFixed(1) + " m²" : "—");
@@ -384,10 +441,16 @@ async function refresh() {
   const request = ++requestId;
   try {
     const profile = combinedView && mode === "recorded" ? "?profile=coverage" : "";
-    const response = await fetch("/api/" + mode + profile, {cache: "no-store"});
-    if (!response.ok) throw new Error("request failed");
-    const next = await response.json();
-    if (request === requestId && !(state && next && state.written_at === next.written_at)) render(next, false);
+    const [statusResponse, dataResponse] = await Promise.all([
+      fetch("/api/status", {cache: "no-store"}),
+      fetch("/api/" + mode + profile, {cache: "no-store"})
+    ]);
+    if (!statusResponse.ok || !dataResponse.ok) throw new Error("request failed");
+    const meta = await statusResponse.json();
+    const next = await dataResponse.json();
+    if (request !== requestId) return;
+    statusMeta = meta;
+    if (!(state && next && state.written_at === next.written_at)) render(next, false);
   } catch (error) {
     if (request === requestId) render(null, true);
   }
@@ -429,6 +492,22 @@ element("export-link").addEventListener("click", () => {
 element("zoom-in").addEventListener("click", () => centeredZoom(1.25));
 element("zoom-out").addEventListener("click", () => centeredZoom(0.8));
 element("fit").addEventListener("click", fit);
+function rotateBy(delta) {
+  if (!mapImage) return;
+  view.angle = ((view.angle + delta) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  view.fitted = false;
+  try { localStorage.setItem("mapRotation", String(view.angle)); } catch (e) {}
+  draw();
+}
+element("rotate-left").addEventListener("click", () => rotateBy(-Math.PI / 2));
+element("rotate-right").addEventListener("click", () => rotateBy(Math.PI / 2));
+element("rotate-reset").addEventListener("click", () => {
+  if (!mapImage) return;
+  view.angle = DEFAULT_ANGLE;
+  view.fitted = false;
+  try { localStorage.setItem("mapRotation", String(view.angle)); } catch (e) {}
+  draw();
+});
 element("show-scan").addEventListener("change", draw);
 element("show-walls").addEventListener("change", draw);
 element("show-path").addEventListener("change", draw);
@@ -445,8 +524,9 @@ canvas.addEventListener("pointerdown", event => {
 });
 canvas.addEventListener("pointermove", event => {
   if (!drag) return;
-  view.x += event.clientX - drag.x;
-  view.y += event.clientY - drag.y;
+  const [dx, dy] = unrotate(event.clientX - drag.x, event.clientY - drag.y);
+  view.x += dx;
+  view.y += dy;
   drag = {x: event.clientX, y: event.clientY};
   view.fitted = false;
   draw();

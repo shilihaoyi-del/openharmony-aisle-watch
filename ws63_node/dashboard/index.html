@@ -23,16 +23,19 @@
   <main class="workspace">
     <section class="map-panel" id="map-panel" aria-labelledby="map-title">
       <div class="panel-head">
-        <div><h2 id="map-title">SLAM 地图</h2><p>ROS <code>/map</code> · <span id="scan-input">/scan_sle</span></p></div>
+        <div><h2 id="map-title">木板方向建图 · 150°</h2><p>ROS <code>/map</code> · <span id="scan-input">/scan_slam_front</span></p></div>
         <span class="status" id="state" role="status"><i></i><span>正在加载</span></span>
       </div>
       <div class="viewport" id="viewport">
         <canvas id="map" aria-label="SLAM 占据地图和雷达扫描点"></canvas>
-        <div id="empty" class="empty" hidden>正在加载实测地图</div>
-        <div class="map-tools" aria-label="地图缩放">
+        <div id="empty" class="empty" hidden>正在加载地图</div>
+        <div class="map-tools" aria-label="地图缩放与方向">
           <button type="button" id="zoom-in" aria-label="放大" title="放大">+</button>
           <button type="button" id="zoom-out" aria-label="缩小" title="缩小">−</button>
           <button type="button" id="fit" title="适合窗口">适合窗口</button>
+          <button type="button" id="rotate-left" title="左转 90°">左转 90°</button>
+          <button type="button" id="rotate-right" title="右转 90°">右转 90°</button>
+          <button type="button" id="rotate-reset" title="复位方向">复位方向</button>
         </div>
         <div class="scale" id="scale" hidden><span></span><b>1 m</b></div>
         <span class="canvas-label" id="map-frame">MAP</span>
@@ -43,14 +46,14 @@
           <span><i class="unknown"></i>未知</span>
         </div>
         <div class="layers" aria-label="地图图层">
-          <label><input type="checkbox" id="show-scan" checked><i></i>星闪扫描</label>
+          <label><input type="checkbox" id="show-scan" checked><i></i>雷达扫描</label>
           <label title="由连续测距点拟合，显示于地图上方"><input type="checkbox" id="show-walls" checked><i></i>拟合墙线</label>
           <label><input type="checkbox" id="show-path" checked><i></i>轨迹</label>
         </div>
       </div>
       <dl class="map-readouts" aria-label="地图与定位">
-        <div><dt>激光雷达</dt><dd id="raw-count">—</dd></div><div><dt>星闪回传</dt><dd id="sle-count">—</dd></div>
-        <div><dt>回传频率</dt><dd id="scan-hz">—</dd></div><div><dt>栅格</dt><dd id="resolution">—</dd></div>
+        <div><dt>雷达扫描</dt><dd id="raw-count">—</dd></div><div><dt>地图更新</dt><dd id="map-stamp">—</dd></div>
+        <div><dt>扫描频率</dt><dd id="scan-hz">—</dd></div><div><dt>栅格</dt><dd id="resolution">—</dd></div>
         <div><dt>已观测面积</dt><dd id="known-area">—</dd></div><div><dt>坐标 X / Y</dt><dd id="pose">—</dd></div>
       </dl>
     </section>

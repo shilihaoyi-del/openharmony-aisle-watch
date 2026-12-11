@@ -26,7 +26,7 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 
 
-PALETTE = [(17, 27, 34), (34, 57, 62), (101, 129, 116), (214, 232, 214)]
+PALETTE = [(74, 85, 95), (34, 57, 62), (101, 129, 116), (214, 232, 214)]
 
 
 def stamp_key(header):

@@ -43,6 +43,28 @@ def snapshot(path, live=False):
         return None
 
 
+def snapshot_meta(path):
+    """Describe a snapshot file without filtering by freshness."""
+    unavailable = {"exists": False, "has_map": False, "has_data": False,
+                   "written_at": None, "fresh": False}
+    try:
+        state = json.loads(path.read_bytes().decode("utf-8"))
+        link = state.get("link") or {}
+        written_at = state.get("written_at") or 0
+        last_scan = state.get("last_scan_at") or 0
+        last_link = link.get("updated_ms", 0) / 1000.0
+        now = time.time()
+        has_map = bool(state.get("map"))
+        has_data = has_map or bool(link)
+        fresh = has_data and 0 <= now - written_at < 6 and (
+            0 <= now - last_scan < 6 or 0 <= now - last_link < 6)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return unavailable
+    return {"exists": True, "has_map": has_map, "has_data": has_data,
+            "written_at": written_at, "fresh": fresh,
+            "map_stamp": state.get("map_stamp"), "source": state.get("source")}
+
+
 class Server(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
@@ -164,8 +186,12 @@ class Handler(BaseHTTPRequestHandler):
             filename, content_type = STATIC[route]
             return self.reply(200, content_type, (ROOT / filename).read_bytes())
         if route == "/api/status":
-            data = {"live": snapshot(ROOT / "live.json", live=True) is not None,
-                    "recorded": snapshot(ROOT / "recording.json") is not None}
+            live_meta = snapshot_meta(ROOT / "live.json")
+            recorded_meta = snapshot_meta(ROOT / "recording.json")
+            data = {"live": live_meta["fresh"],
+                    "recorded": recorded_meta["has_data"],
+                    "live_meta": live_meta,
+                    "recorded_meta": recorded_meta}
             return self.reply(200, "application/json", json.dumps(data).encode("utf-8"))
         if route in ("/api/live", "/api/recorded"):
             live = route == "/api/live"
